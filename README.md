@@ -1,0 +1,126 @@
+# q3-agent
+
+在 Node.js 应用里运行一个长期主会话和多个可复用的 worker。底层使用 [Pi](https://github.com/earendil-works/pi) 的原生执行循环和会话文件。调度器负责持久化收件箱、并发、任务依赖、结果回传和中断恢复。
+
+模块只内置协作、会话管理和上下文压缩能力。业务工具由宿主显式注册。默认不提供文件读写、命令执行、联网搜索或消息渠道，也不加载本机 Pi 扩展、技能和项目指令。
+
+## 两分钟跑通
+
+要求 Node.js 24.22.1 或更高版本。使用 Node 自带的 SQLite，无需额外数据库服务。
+
+```sh
+git clone https://github.com/Q3yp/q3-agent.git
+cd q3-agent
+npm ci
+npm run demo
+```
+
+[离线示例](examples/offline.mjs) 通过 Pi 的模拟模型派发一道加法题。worker 调用示例注册的 `sum`，用 `report_result` 汇报，主会话收到结果后输出 42。无需模型密钥。每次示例都使用新的临时目录。
+
+## 在应用里使用
+
+```sh
+npm install github:Q3yp/q3-agent#v0.1.0
+```
+
+以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
+
+```js
+import { openAgent } from 'q3-agent';
+
+const agent = await openAgent({
+  directory: './.q3-agent',
+  baseUrl: process.env.LLM_BASE_URL,
+  apiKey: process.env.LLM_API_KEY,
+  model: process.env.LLM_MODEL,
+  instructions: '用中文回答，标明仍待核实的结论。',
+  concurrency: 3,
+  onEvent(event) {
+    if (event.kind === 'settled') {
+      console.log(event.thread_id, event.status, event.error || event.latest_result);
+    }
+  },
+});
+
+try {
+  agent.send('请分别从性能和可维护性角度分析把缓存放在进程内的取舍。');
+  const threads = await agent.waitForIdle();
+  console.log(threads.find(t => t.id === 'main'));
+} finally {
+  await agent.close();
+}
+```
+
+也可传入 `provider` 使用原生 Pi Provider，省略 `model` 时选用该 Provider 的首个模型。`workerInstructions` 只发给 worker。兼容接口的默认 `contextWindow` 为 128000，`maxTokens` 为 8192，请按模型实际限制设置。`compactionTokenLimit` 默认取上下文窗口的 80%，最多 800000。`keepRecentTokens` 默认取压缩阈值的 16%，最多 128000。
+
+## 调度
+
+一个目录对应一个协作空间，包含一个 `main` 和任意多个 worker。主会话可以直接回答或调用 `delegate`。宿主也可以直接派工，结果同样会进入主会话。
+
+```js
+const first = agent.delegate({ message: '列出方案 A 的前提和成本。' });
+const second = agent.delegate({ message: '列出方案 B 的前提和成本。' });
+const review = agent.delegate({
+  message: '对照两份结果，列出影响选择的关键差异。',
+  depends_on: [first.thread_id, second.thread_id],
+});
+agent.delegate({ thread_id: review.thread_id, message: '补充迁移成本。' });
+await agent.waitForIdle();
+```
+
+- 每个会话同时只运行一次。`concurrency` 默认允许 5 个 worker 并发，主会话单独运行。等待依赖的 worker 处于 `blocked_deps`，不占执行名额。上游完成后，调度器把各自的结果随任务交给下游。
+- 运行中的输入按到达顺序在 Pi 的下一次可用边界通过 `steer` 交付。每批最多 50 条，同一会话上一批写入检查点后再交付下一批。独立消息即使文字相同也会保留。
+- `report_progress` 在 worker 继续执行时通知主会话。`report_result` 在本轮结束时交付，且必须覆盖最新已应用的输入。缺少有效报告时会提醒一次，仍缺失则标为 `needs_review`。报告为 `blocked` 或 `needs_review` 时会话进入 `needs_input`，下游继续等待。
+- 依赖失败或取消会通知主会话。可向原 worker 追加指令，或用 `depends_on: []` 显式解除等待。连续执行失败达到 `failureLimit`（默认 3）后，该 worker 进入 `blocked`，可以归档并新建 worker。
+- `waitForIdle()` 等到当前没有运行中或可立即启动的任务，返回会话列表。仍在等待依赖或补充信息的任务会保留原状态。调用方应检查 `status` 和 `error`。
+
+## 注册工具与角色
+
+`mainTools` 和 `workerTools` 分别配置主会话和 worker。工具默认串行执行。仅为可以安全并行的工具设置 `parallel: true`。设置 `deferred: true` 后，模型通过 `search_tools` 按名称、分类或中英文关键词发现并激活它。
+
+```js
+const workerTools = [{
+  name: 'lookup',
+  description: '按编号查询记录。',
+  parameters: {
+    type: 'object',
+    properties: { id: { type: 'string' } },
+    required: ['id'],
+    additionalProperties: false,
+  },
+  parallel: true,
+  deferred: true,
+  category: 'records',
+  keywords: ['编号', 'record'],
+  async execute({ id }, { threadId, runId, callId, signal }) {
+    return records.lookup(id, { threadId, runId, callId, signal });
+  },
+}];
+
+const profiles = {
+  analyst: { instructions: '说明每个结论对应的记录编号。', tools: ['lookup'] },
+};
+```
+
+将 `workerTools` 和 `profiles` 传入 `openAgent`。示例中的 `records` 由应用提供。工具返回字符串或可序列化的 JSON，抛出异常或返回带 `error` 的对象表示失败。请将 `signal` 传给可取消的操作。
+
+主会话可以用 `define_agent` 和 `delete_agent` 管理自定义角色，用 `configure_worker` 调整单个会话的指令。宿主定义的角色只读。创建会话时复制角色配置，可选 `model` 指定同一 Provider 的另一模型。省略 `tools` 表示允许全部已注册的 worker 工具，空数组表示只保留运行时能力。角色用于分工，宿主负责每次调用的鉴权和外部操作的幂等性。
+
+## 会话与恢复
+
+| 调用 | 行为 |
+| --- | --- |
+| `agent.send(text, { id, images })` | 向主会话入队，返回输入 ID。可选 `id` 用于外部消息去重。`images` 使用 Pi 的图片内容块。 |
+| `agent.list()` | 获取各会话的目标、状态、依赖、最新结果和错误。 |
+| `agent.stop(threadId)` | 停止指定会话，省略 ID 时停止主会话。已提交的操作仍然有效。 |
+| `agent.archive(id)` / `agent.restore(id)` | 归档或恢复非活跃 worker。恢复后再次派工才会运行。 |
+| `await agent.history(id, { before, limit, tools })` | 从最近一页向前读取会话，默认每页 50 条。传入上一页的 `before` 继续读取。 |
+| `await agent.historyItem(id, cursor)` | 按消息的 `cursor` 读取完整内容，包括分页时截短的工具输出。 |
+| `await agent.trace(id, runId)` | 查询指定轮次的模型消息、工具调用和耗时。`run_id` 来自 `onEvent`。 |
+| `await agent.close()` | 中断正在执行的任务，等待退出并释放目录。下次打开会继续未完成工作。 |
+
+`onEvent` 接收 `started`、`stream`、`tool` 和 `settled` 事件。`stream.content` 是截至当前的文本快照。`settled` 包含执行结果和状态，正常结束时还包括调用、并行、压缩等统计。
+
+`state.sqlite` 保存调度状态、输入和工具回执。`sessions/<id>/session.jsonl` 保存 Pi 原生会话。启动时按检查点核对输入和中断的工具调用。已提交的回执可补回历史，执行结果未知时标为 `outcome_unknown`，调度器不会自动重放该次工具调用。外部写操作仍需由宿主核对实际结果。
+
+同一目录同时只能有一个调度器。独立用户或不同信任域应使用不同的受保护目录。会话、工具参数和返回值会在本地以明文保存，活跃会话之间会共享任务目标摘要。请勿将状态目录提交到版本控制。

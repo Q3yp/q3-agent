@@ -1,0 +1,30 @@
+{
+  "name": "q3-agent",
+  "version": "0.1.0",
+  "description": "Persistent Pi sessions and a dependency-aware multi-agent scheduler for Node.js",
+  "type": "module",
+  "exports": "./src/index.mjs",
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "scripts": {
+    "demo": "node examples/offline.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Q3yp/q3-agent.git"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.1.0",
+    "@earendil-works/pi-agent-core": "1.1.0",
+    "@earendil-works/pi-ai": "1.1.0",
+    "@earendil-works/pi-codemode": "1.1.0",
+    "@earendil-works/pi-coding-agent": "1.1.0",
+    "@earendil-works/pi-mcp": "1.1.0",
+    "@earendil-works/pi-telemetry": "1.1.0",
+    "@earendil-works/pi-tui": "1.1.0"
+  }
+}
