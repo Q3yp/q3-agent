@@ -10,7 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), 'q3-brain-'));
 const options = {
   directory,
   provider: model.provider,
-  evolution: { autoDream: true, minTasks: 1 },
+  evolution: { minTasks: 1 },
   onEvent(event) {
     if (event.kind === 'dream') console.log('Dream', event.status, event.summary ?? event.error ?? '');
   },

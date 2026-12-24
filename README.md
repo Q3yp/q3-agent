@@ -22,7 +22,7 @@ npm run demo
 ## 在应用里使用
 
 ```sh
-npm install github:Q3yp/q3-agent#v0.2.0
+npm install github:Q3yp/q3-agent#v0.2.1
 ```
 
 以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
@@ -59,7 +59,9 @@ try {
 
 设计参考 [Q3-harness 的 Brain 和 Dream](https://github.com/Q3yp/Q3-harness#bounded-memory-and-dream)。主会话可以在对话中学习。Dream 在独立上下文中复盘，把重复的经验合并，修正误判，删除失效的结论。两种路径都只修改当前目录的记忆，不修改模型权重、源码、权限或宿主指令。
 
-### 主会话记忆
+### Constitution 与主会话记忆
+
+主会话和 Dream 的系统提示词共用一份[精简版 Constitution](src/brain.mjs#L11)。它规定记忆的权限边界、什么经验值得保留，以及何时应该修订或删除旧结论。它随模块代码发布，独立于下方五个可修改的记忆分区，学习、复盘和回滚都不能改写它。
 
 默认启用。主会话可以调用 `update_brain` 暂存修改，正常结束时才提交。失败、取消或输出截断会丢弃草稿。当前记忆作为可修订的参考资料随主会话请求发送，不写入系统提示词，也不自动发给 worker。宿主可以设置 `evolution: false` 关闭这套功能，此时 `agent.brain` 为 `null`，已有数据保留。
 
@@ -97,20 +99,9 @@ console.log(pass.summary, pass.revision);
 
 聊天入口也可以用 `agent.send('/dream 复查派工选择', { id: messageId })`，返回复盘 ID。用 `agent.stop(id)` 取消。命令不会进入主会话历史。`onEvent` 会收到 `kind: 'dream'` 的运行和结束事件。`agent.brain.status()` 返回待复盘的 worker 数量和最近一次复盘状态。
 
-自动复盘会额外调用模型，默认关闭。在 `openAgent` 中传入以下选项即可启用。
+从 v0.2.1 起，自动复盘默认开启，会额外调用模型。只想手动复盘时，在 `openAgent` 中传入 `evolution: { autoDream: false }`。
 
-```js
-const agent = await openAgent({
-  ...modelOptions,
-  evolution: {
-    autoDream: true,
-    minTasks: 5,
-    intervalMs: 24 * 60 * 60 * 1000,
-  },
-});
-```
-
-- 达到门槛且调度器空闲时开始首次复盘。之后两次成功复盘至少间隔 24 小时。手动复盘可以跳过数量和时间限制。同一个目录同时只运行一次复盘。
+- 默认有 5 个不同的 worker 成功完成任务后，调度器会在空闲时启动首次复盘。后续自动复盘还需距上次成功复盘至少 24 小时。可通过 `evolution.minTasks` 和 `evolution.intervalMs` 调整。手动复盘可以跳过数量和时间限制。同一个目录同时只运行一次复盘。
 - 同一轮内每个 worker 只计一次，且须有覆盖最新输入的 `completed` 报告。聊天、进度、受阻或失败不会增加计数。复盘开始后仍可继续派工，新结果留到下一轮。
 - 默认使用主模型，也可通过 `evolution.model` 选择同一 Provider 下的模型。复盘会把当前记忆、上次成功复盘以来的用户和派工消息、回复、报告、模型与工具调用统计发给该模型。首次复盘会读取已有目录中的历史。不会发送原始工具参数、工具返回块或图片，但消息和回复可能包含其中的内容。
 - Dream 只能提交记忆修订。长历史会按上下文分批处理，可能产生多次模型请求。若任何一批失败、被取消或遇到并发修改，整轮都不提交，已完成的任务仍待复盘。可手动重试，或等新的 worker 成功完成后再自动复盘。

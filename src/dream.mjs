@@ -90,7 +90,7 @@ async function reviewActivity({ sql, models, model, files, focus, after, through
 
 export function createDream({ store, brain, models, config, onEvent, schedule }) {
   const { sql, transaction } = store;
-  const { autoDream = false, minTasks = 5, intervalMs = 86_400_000 } = config;
+  const { autoDream = true, minTasks = 5, intervalMs = 86_400_000 } = config;
   if (typeof autoDream !== 'boolean') throw new TypeError('autoDream must be a boolean');
   if (!Number.isInteger(minTasks) || minTasks < 1 || !Number.isFinite(intervalMs) || intervalMs < 0) {
     throw new RangeError('Dream requires a positive integer minTasks and a nonnegative intervalMs');
