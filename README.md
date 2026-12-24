@@ -2,7 +2,7 @@
 
 在 Node.js 应用里运行一个长期主会话和多个可复用的 worker。底层使用 [Pi](https://github.com/earendil-works/pi) 的原生执行循环和会话文件。调度器负责持久化收件箱、并发、任务依赖、结果回传和中断恢复。
 
-模块只内置协作、会话管理和上下文压缩能力。业务工具由宿主显式注册。默认不提供文件读写、命令执行、联网搜索或消息渠道，也不加载本机 Pi 扩展、技能和项目指令。
+主会话可以从用户纠正和已完成任务中学习，定期复盘并修订长期记忆。业务工具由宿主显式注册。默认不提供通用文件读写、命令执行、联网搜索或消息渠道，也不加载本机 Pi 扩展、技能和项目指令。
 
 ## 两分钟跑通
 
@@ -17,10 +17,12 @@ npm run demo
 
 [离线示例](examples/offline.mjs) 通过 Pi 的模拟模型派发一道加法题。worker 调用示例注册的 `sum`，用 `report_result` 汇报，主会话收到结果后输出 42。无需模型密钥。每次示例都使用新的临时目录。
 
+运行 `npm run demo:brain` 可以查看[持续进化示例](examples/evolution.mjs)。它用预设模型输出演示偏好更新、自动复盘、重启读取和回滚，方便检查实际写入的版本。
+
 ## 在应用里使用
 
 ```sh
-npm install github:Q3yp/q3-agent#v0.1.0
+npm install github:Q3yp/q3-agent#v0.2.0
 ```
 
 以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
@@ -52,6 +54,66 @@ try {
 ```
 
 也可传入 `provider` 使用原生 Pi Provider，省略 `model` 时选用该 Provider 的首个模型。`workerInstructions` 只发给 worker。兼容接口的默认 `contextWindow` 为 128000，`maxTokens` 为 8192，请按模型实际限制设置。`compactionTokenLimit` 默认取上下文窗口的 80%，最多 800000。`keepRecentTokens` 默认取压缩阈值的 16%，最多 128000。
+
+## 持续进化
+
+设计参考 [Q3-harness 的 Brain 和 Dream](https://github.com/Q3yp/Q3-harness#bounded-memory-and-dream)。主会话可以在对话中学习。Dream 在独立上下文中复盘，把重复的经验合并，修正误判，删除失效的结论。两种路径都只修改当前目录的记忆，不修改模型权重、源码、权限或宿主指令。
+
+### 主会话记忆
+
+默认启用。主会话可以调用 `update_brain` 暂存修改，正常结束时才提交。失败、取消或输出截断会丢弃草稿。当前记忆作为可修订的参考资料随主会话请求发送，不写入系统提示词，也不自动发给 worker。宿主可以设置 `evolution: false` 关闭这套功能，此时 `agent.brain` 为 `null`，已有数据保留。
+
+五个 Markdown 分区以版本快照保存在 `state.sqlite`。应用可直接用 `agent.brain` 查看和编辑。
+
+| 分区 | 应记录的内容 |
+| --- | --- |
+| `SOUL.md` | 长期身份和协作定位 |
+| `AGENT.md` | 跨任务的判断标准、分工和取舍 |
+| `USER.md` | 用户重视什么，如何判断质量 |
+| `INTERACTIONS.md` | 用户明确指定的沟通、协作和路由偏好 |
+| `MEMORY.md` | 可重新评估的经验，包括不同模型实际表现 |
+
+`MEMORY.md` 最多 200 行、25 KiB，其他分区各 32 KiB，合计 64 KiB。一次修改超限时整次拒绝。保留最近 100 个有变化的版本。版本 0 代表空白初始状态。回滚会生成新版本，保留既有会话记录。
+
+```js
+const { revision } = agent.brain.read();
+const edit = agent.brain.update(
+  { 'INTERACTIONS.md': '交付时先给结论，再附证据。' },
+  { expectedRevision: revision, reason: '用户确认的交付格式' },
+);
+console.log(agent.brain.history());
+console.log(agent.brain.read(edit.revision));
+agent.brain.restore(revision);
+```
+
+每次只提交需要替换的分区，传入空字符串可清空某个分区。传 `expectedRevision` 可以避免覆盖其他修改。主会话提交时若底稿已变化，`settled` 事件会报告 `brain.conflict`。
+
+### 手动或自动复盘
+
+```js
+const pass = await agent.dream('复查最近被纠正的派工选择');
+console.log(pass.summary, pass.revision);
+```
+
+聊天入口也可以用 `agent.send('/dream 复查派工选择', { id: messageId })`，返回复盘 ID。用 `agent.stop(id)` 取消。命令不会进入主会话历史。`onEvent` 会收到 `kind: 'dream'` 的运行和结束事件。`agent.brain.status()` 返回待复盘的 worker 数量和最近一次复盘状态。
+
+自动复盘会额外调用模型，默认关闭。在 `openAgent` 中传入以下选项即可启用。
+
+```js
+const agent = await openAgent({
+  ...modelOptions,
+  evolution: {
+    autoDream: true,
+    minTasks: 5,
+    intervalMs: 24 * 60 * 60 * 1000,
+  },
+});
+```
+
+- 达到门槛且调度器空闲时开始首次复盘。之后两次成功复盘至少间隔 24 小时。手动复盘可以跳过数量和时间限制。同一个目录同时只运行一次复盘。
+- 同一轮内每个 worker 只计一次，且须有覆盖最新输入的 `completed` 报告。聊天、进度、受阻或失败不会增加计数。复盘开始后仍可继续派工，新结果留到下一轮。
+- 默认使用主模型，也可通过 `evolution.model` 选择同一 Provider 下的模型。复盘会把当前记忆、上次成功复盘以来的用户和派工消息、回复、报告、模型与工具调用统计发给该模型。首次复盘会读取已有目录中的历史。不会发送原始工具参数、工具返回块或图片，但消息和回复可能包含其中的内容。
+- Dream 只能提交记忆修订。长历史会按上下文分批处理，可能产生多次模型请求。若任何一批失败、被取消或遇到并发修改，整轮都不提交，已完成的任务仍待复盘。可手动重试，或等新的 worker 成功完成后再自动复盘。
 
 ## 调度
 
@@ -119,7 +181,7 @@ const profiles = {
 | `await agent.trace(id, runId)` | 查询指定轮次的模型消息、工具调用和耗时。`run_id` 来自 `onEvent`。 |
 | `await agent.close()` | 中断正在执行的任务，等待退出并释放目录。下次打开会继续未完成工作。 |
 
-`onEvent` 接收 `started`、`stream`、`tool` 和 `settled` 事件。`stream.content` 是截至当前的文本快照。`settled` 包含执行结果和状态，正常结束时还包括调用、并行、压缩等统计。
+`onEvent` 接收 `started`、`stream`、`tool`、`settled` 和 `dream` 事件。`stream.content` 是截至当前的文本快照。`settled` 包含执行结果和状态，正常结束时还包括调用、并行、压缩等统计。
 
 `state.sqlite` 保存调度状态、输入和工具回执。`sessions/<id>/session.jsonl` 保存 Pi 原生会话。启动时按检查点核对输入和中断的工具调用。已提交的回执可补回历史，执行结果未知时标为 `outcome_unknown`，调度器不会自动重放该次工具调用。外部写操作仍需由宿主核对实际结果。
 

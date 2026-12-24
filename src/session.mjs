@@ -52,6 +52,7 @@ export async function openRun(spec, controller, emit) {
     load_tools_calls: 0,
     turns: 0,
     tool_calls: 0,
+    tool_errors: 0,
     max_parallel_tools: 0,
     compaction_count: 0,
     length_truncations: 0,
@@ -161,8 +162,11 @@ export async function openRun(spec, controller, emit) {
               return;
             }
             await beforeProvider();
+            const brain = spec.brain?.message();
             const timeEntries = appendTime();
-            if (timeEntries.length) return { messages: [...event.messages, ...timeEntries] };
+            if (brain || timeEntries.length) {
+              return { messages: [...(brain ? [brain] : []), ...event.messages, ...timeEntries] };
+            }
           } catch (e) {
             failure = e;
             session.clearQueue();
@@ -270,6 +274,7 @@ export async function openRun(spec, controller, emit) {
       metrics.max_parallel_tools = Math.max(metrics.max_parallel_tools, inFlightTools);
     }
     if (event.type === 'tool_execution_end') {
+      if (event.isError) metrics.tool_errors += 1;
       inFlightTools = Math.max(0, inFlightTools - 1);
     }
     if (event.type === 'message_update' && event.message.role === 'assistant' && Date.now() - lastStream >= 120) {
@@ -349,6 +354,9 @@ export async function openRun(spec, controller, emit) {
         const terminal = {
           kind: 'settled',
           run_id: spec.id,
+          model: model.id,
+          provider: model.provider,
+          stop_reason: last?.stopReason,
           outcome,
           last_nonempty_reply: lastNonemptyReply,
           content: lengthStopNote || session.getLastAssistantText(),

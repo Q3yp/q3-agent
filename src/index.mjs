@@ -8,6 +8,8 @@ import { openRun } from './session.mjs';
 import { inspectSession } from './transcript.mjs';
 import { historyItem, historyPage } from './history.mjs';
 import { runTrace } from './trace.mjs';
+import { brainTool, createBrain } from './brain.mjs';
+import { createDream } from './dream.mjs';
 
 export async function openAgent(options) {
   const root = resolve(options.directory ?? '.q3-agent');
@@ -26,7 +28,9 @@ export async function openAgent(options) {
   }
   const store = openStore(root);
   const { sql, transaction, thread } = store;
-  const dispatch = createDispatch(store, { profiles, failureLimit });
+  const brain = options.evolution === false ? null : createBrain(store);
+  let dream;
+  const dispatch = createDispatch(store, { profiles, failureLimit, brain });
   const active = new Map();
   let closing = false;
   let fatal;
@@ -115,11 +119,14 @@ export async function openAgent(options) {
       const supplied =
         target.kind === 'main' ? mainTools : workerTools.filter(t => !allow || allow.includes(t.name));
       const builtins = coordinationTools({ ...coordination, ...run });
+      const runBrain = target.kind === 'main' ? brain?.forRun(id) : undefined;
+      if (runBrain) builtins.push(runBrain.tool);
       const tools = [...builtins, ...supplied];
       const spec = {
         id,
         root,
         thread: target,
+        brain: runBrain,
         inputs: run.inputs,
         tools,
         modelRuntime: models.modelRuntime,
@@ -194,6 +201,10 @@ export async function openAgent(options) {
         });
     }
     for (const run of active.values()) steer(run);
+    if (!active.size)
+      dream?.idle()?.catch(error => {
+        fatal = error;
+      });
   }
 
   let scheduled = false;
@@ -222,18 +233,22 @@ export async function openAgent(options) {
     do {
       await Promise.resolve();
       if (fatal) throw fatal;
-      await Promise.all([...active.values()].map(r => r.done));
-    } while (active.size || scheduled);
+      await Promise.all([...Array.from(active.values(), r => r.done), dream?.running]);
+    } while (active.size || scheduled || dream?.running);
     if (fatal) throw fatal;
+    if (closing) throw new Error('Agent is closing');
     return list();
   }
 
   try {
+    if (brain) dream = createDream({ store, brain, models, config: options.evolution ?? {}, onEvent, schedule });
     for (const [kind, supplied] of [
       ['main', mainTools],
       ['worker', workerTools],
     ]) {
-      validateTools(coordinationTools({ ...coordination, thread: { kind } }), supplied);
+      const builtins = coordinationTools({ ...coordination, thread: { kind } });
+      if (kind === 'main' && brain) builtins.push(brainTool);
+      validateTools(builtins, supplied);
     }
     for (const row of sql.all`SELECT id,thread_id FROM runs WHERE status='running'`) {
       await reconcile({ id: row.id, thread: thread(row.thread_id) }, { outcome: 'interrupted' });
@@ -244,11 +259,27 @@ export async function openAgent(options) {
   }
   schedule();
   return {
+    brain: brain && { ...brain.api, status: dream.status },
+    async dream(focus = '') {
+      if (!dream) throw new Error('Evolution is disabled');
+      const id = change(() => dream.request(`/dream ${focus}`.trim(), focus));
+      await waitForIdle();
+      const pass = sql.get`SELECT * FROM dreams WHERE id=${id}`;
+      if (pass.status !== 'completed') throw new Error(pass.error ?? `Dream ${pass.status}`);
+      return pass;
+    },
     send(content, { id, images } = {}) {
-      return change(() => store.enqueue('main', 'user', content, id == null ? undefined : `user:${id}`, images));
+      const sourceId = id == null ? undefined : `user:${id}`;
+      const command =
+        dream &&
+        !images?.length &&
+        typeof content === 'string' &&
+        /^\/dream(?:\s+([\s\S]*))?$/i.exec(content.trim());
+      if (command) return change(() => dream.request(content, command[1]?.trim() ?? '', sourceId));
+      return change(() => store.enqueue('main', 'user', content, sourceId, images));
     },
     delegate: args => change(() => dispatch.delegate(args)),
-    stop: (id = 'main') => change(() => dispatch.stop(id)),
+    stop: (id = 'main') => change(() => dream?.stop(id) ?? dispatch.stop(id)),
     archive: id => change(() => dispatch.archive(id, true)),
     restore: id => change(() => dispatch.archive(id, false)),
     list,
@@ -259,7 +290,7 @@ export async function openAgent(options) {
     async close() {
       closing = true;
       for (const run of active.values()) requestStop(run, 'interrupted');
-      await Promise.all([...active.values()].map(r => r.done));
+      await Promise.all([...Array.from(active.values(), r => r.done), dream?.close()]);
       store.close();
       if (fatal) throw fatal;
     },

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export function createDispatch(store, { profiles, failureLimit }) {
+export function createDispatch(store, { profiles, failureLimit, brain }) {
   const { sql, thread, enqueue, offer } = store;
 
   function roles() {
@@ -162,7 +162,9 @@ export function createDispatch(store, { profiles, failureLimit }) {
     sql.run`UPDATE threads SET status=${status},latest_result=${result},failures=${failures},error=${error}
       WHERE id=${id}`;
     if (kind === 'worker') promote();
-    return { ...terminal, outcome, status, latest_result: result };
+    const edit =
+      kind === 'main' && brain?.settle(runId, outcome === 'completed' && terminal.stop_reason === 'stop');
+    return { ...terminal, outcome, status, latest_result: result, ...(edit && { brain: edit }) };
   }
 
   return { delegate, worker, stop, archive, claim, finish, roles };

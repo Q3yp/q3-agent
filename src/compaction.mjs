@@ -116,14 +116,17 @@ export function createCompaction(
         tools: session.state.tools.map(toToolDeclaration),
         messages: convertToLlm(projection.messages).filter(message => message.role !== 'system'),
       }).messages;
-    // Retain Pi's exact wire projection through the last model call.
+    // Brain revisions are projected afresh. Folding them into a summary would revive superseded notes.
     const branch = manager.getBranch();
     const index = branch.findIndex(entry => entry.id === lastRequest.leafId);
     const newerIds = new Set(branch.slice(index + 1).map(entry => entry.id));
     const newerMessages = projection.entries
       .filter(entry => newerIds.has(entry.sourceEntry.id))
       .flatMap(entry => entry.messages);
-    return [...lastRequest.context.messages, ...convertToLlm(newerMessages)];
+    const messages = lastRequest.context.messages.filter(
+      m => !(m.role === 'user' && m.content[0]?.text?.startsWith('[[q3-brain:v1]]')),
+    );
+    return [...messages, ...convertToLlm(newerMessages)];
   }
 
   async function summarize(event, ctx) {

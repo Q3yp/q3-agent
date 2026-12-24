@@ -1,3 +1,5 @@
+import { constitution } from './brain.mjs';
+
 const text = { type: 'string', minLength: 1 };
 const names = { type: 'array', items: text, uniqueItems: true };
 
@@ -19,6 +21,7 @@ export function instructions(options, thread, tools) {
   const main = thread.kind === 'main';
   return [
     main ? coordinator : worker,
+    main && options.evolution !== false && constitution,
     main ? options.instructions : options.workerInstructions,
     main ? null : thread.profile.instructions,
     thread.instructions,

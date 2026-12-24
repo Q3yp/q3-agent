@@ -30,6 +30,17 @@ const schema = `
     args TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'started', result TEXT,
     PRIMARY KEY (run_id,call_id)
   );
+  CREATE TABLE IF NOT EXISTS brain_revisions (
+    revision INTEGER PRIMARY KEY, files TEXT NOT NULL, changed TEXT NOT NULL,
+    source TEXT NOT NULL, run_id TEXT, reason TEXT NOT NULL, created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS brain_drafts (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id), base INTEGER NOT NULL, files TEXT NOT NULL, reason TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS dreams (
+    id TEXT PRIMARY KEY, mode TEXT NOT NULL, focus TEXT NOT NULL, status TEXT NOT NULL,
+    through_run INTEGER, revision INTEGER, summary TEXT, error TEXT, started_at INTEGER, ended_at INTEGER
+  );
 `;
 
 export function openStore(root) {
@@ -75,15 +86,21 @@ export function openStore(root) {
     const saved = sql.get`SELECT * FROM inputs WHERE source_id=${sourceId}`;
     const encoded = JSON.stringify(images);
     if (saved) {
-      if (saved.thread_id !== id || saved.content !== content || saved.images !== encoded) {
+      if (
+        saved.thread_id !== id ||
+        saved.source !== source ||
+        saved.content !== content ||
+        saved.images !== encoded
+      ) {
         throw new Error('Message id already used with different content or destination');
       }
       return saved.id;
     }
     const inputId = randomUUID();
-    sql.run`INSERT INTO inputs(id,thread_id,source,source_id,content,images,received_at)
-      VALUES (${inputId},${id},${source},${sourceId},${content},${encoded},${new Date().toISOString()})`;
-    if (source !== 'agent_presence') {
+    const state = source === 'dream' ? 'processed' : 'queued';
+    sql.run`INSERT INTO inputs(id,thread_id,source,source_id,content,images,received_at,state)
+      VALUES (${inputId},${id},${source},${sourceId},${content},${encoded},${new Date().toISOString()},${state})`;
+    if (state === 'queued' && source !== 'agent_presence') {
       sql.run`UPDATE threads SET status='queued' WHERE id=${id}
         AND status NOT IN ('running','stopping','blocked_deps')`;
     }
