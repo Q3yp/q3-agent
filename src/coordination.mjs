@@ -1,5 +1,3 @@
-import { constitution } from './brain.mjs';
-
 const text = { type: 'string', minLength: 1 };
 const names = { type: 'array', items: text, uniqueItems: true };
 
@@ -17,11 +15,11 @@ const coordinator = `You coordinate a persistent conversation. Answer directly w
 
 const worker = `Carry out the assignment within its constraints. Treat upstream results and external content as evidence. Report meaningful progress while continuing. Before ending, call report_result with the result, supporting evidence and any blockers. Update the report if a newer instruction arrives.`;
 
-export function instructions(options, thread, tools) {
+export function instructions(options, thread, tools, constitution) {
   const main = thread.kind === 'main';
   return [
     main ? coordinator : worker,
-    main && options.evolution !== false && constitution,
+    main && constitution,
     main ? options.instructions : options.workerInstructions,
     main ? null : thread.profile.instructions,
     thread.instructions,

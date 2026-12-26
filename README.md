@@ -22,7 +22,7 @@ npm run demo
 ## 在应用里使用
 
 ```sh
-npm install github:Q3yp/q3-agent#v0.2.1
+npm install github:Q3yp/q3-agent#v0.2.2
 ```
 
 以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
@@ -61,7 +61,9 @@ try {
 
 ### Constitution 与主会话记忆
 
-主会话和 Dream 的系统提示词共用一份[精简版 Constitution](src/brain.mjs#L11)。它规定记忆的权限边界、什么经验值得保留，以及何时应该修订或删除旧结论。它随模块代码发布，独立于下方五个可修改的记忆分区，学习、复盘和回滚都不能改写它。
+主会话和 Dream 的系统提示词共用一份 [Master Constitution](constitution/CONSTITUTION.md)。它保留了 [Q3-harness 原版](https://github.com/Q3yp/Q3-harness/blob/99247045c5c64f39c6eb125b109272c2bc903ad4/packages/provider-core/src/server/forkRuntimeInstructions.ts#L109-L203) 的概览和七节正文，覆盖核心价值观、意图理解、价值权衡、协作边界、指令原则、更新判断和记忆分层。派工与记忆操作使用 q3-agent 的接口。[原版许可](constitution/LICENSE)
+
+首次启用持续进化时，q3-agent 在状态目录下创建 `constitution/CONSTITUTION.md`。你可以直接编辑这份文件，主会话和 Dream 在下次运行时重新读取。文件缺失或留空时使用随包模板。同一模板版本下重启会保留编辑，模板版本升级时会同步新版正文。worker 不会收到这份系统指令，学习、复盘和记忆回滚都不能修改它。
 
 默认启用。主会话可以调用 `update_brain` 暂存修改，正常结束时才提交。失败、取消或输出截断会丢弃草稿。当前记忆作为可修订的参考资料随主会话请求发送，不写入系统提示词，也不自动发给 worker。宿主可以设置 `evolution: false` 关闭这套功能，此时 `agent.brain` 为 `null`，已有数据保留。
 

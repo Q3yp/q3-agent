@@ -9,6 +9,7 @@ import { inspectSession } from './transcript.mjs';
 import { historyItem, historyPage } from './history.mjs';
 import { runTrace } from './trace.mjs';
 import { brainTool, createBrain } from './brain.mjs';
+import { openConstitution } from './constitution.mjs';
 import { createDream } from './dream.mjs';
 
 export async function openAgent(options) {
@@ -29,7 +30,7 @@ export async function openAgent(options) {
   const store = openStore(root);
   const { sql, transaction, thread } = store;
   const brain = options.evolution === false ? null : createBrain(store);
-  let dream;
+  let readConstitution, dream;
   const dispatch = createDispatch(store, { profiles, failureLimit, brain });
   const active = new Map();
   let closing = false;
@@ -122,6 +123,7 @@ export async function openAgent(options) {
       const runBrain = target.kind === 'main' ? brain?.forRun(id) : undefined;
       if (runBrain) builtins.push(runBrain.tool);
       const tools = [...builtins, ...supplied];
+      const constitution = runBrain ? await readConstitution() : undefined;
       const spec = {
         id,
         root,
@@ -131,7 +133,7 @@ export async function openAgent(options) {
         tools,
         modelRuntime: models.modelRuntime,
         model: models.select(target.profile.model),
-        instructions: instructions(options, target, tools),
+        instructions: instructions(options, target, tools, constitution),
         timeZone: options.timeZone,
         compactionTokenLimit: options.compactionTokenLimit,
         keepRecentTokens: options.keepRecentTokens,
@@ -241,7 +243,18 @@ export async function openAgent(options) {
   }
 
   try {
-    if (brain) dream = createDream({ store, brain, models, config: options.evolution ?? {}, onEvent, schedule });
+    if (brain) {
+      readConstitution = await openConstitution(root);
+      dream = createDream({
+        store,
+        brain,
+        models,
+        config: options.evolution ?? {},
+        onEvent,
+        schedule,
+        readConstitution,
+      });
+    }
     for (const [kind, supplied] of [
       ['main', mainTools],
       ['worker', workerTools],
