@@ -3,7 +3,7 @@ import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { compactionSettings } from './compaction.mjs';
 
 export async function createModels(root, options) {
-  const { provider, baseUrl, apiKey, model, contextWindow = 1_000_000, maxTokens = 8192 } = options;
+  const { provider, baseUrl, apiKey, model, contextWindow = 1_000_000, maxTokens = 384_000 } = options;
   const modelRuntime = await ModelRuntime.create({
     authPath: join(root, 'auth.json'),
     modelsPath: null,

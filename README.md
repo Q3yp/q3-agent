@@ -24,7 +24,7 @@ npm run demo
 ## 在应用里使用
 
 ```sh
-npm install github:Q3yp/q3-agent#v0.3.0
+npm install github:Q3yp/q3-agent#v0.3.1
 ```
 
 以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
@@ -55,7 +55,7 @@ try {
 }
 ```
 
-兼容接口默认按 **1,000,000 tokens** 的上下文窗口管理会话，约 800,000 tokens 时触发压缩，保留最近约 128,000 tokens。单次输出上限 `maxTokens` 默认为 8192。若服务端窗口较小，请将 `contextWindow` 设为模型实际支持的大小。
+兼容接口默认按 **1,000,000 tokens** 的上下文窗口管理会话，约 800,000 tokens 时触发压缩，保留最近约 128,000 tokens。主会话和 worker 的单次输出上限 `maxTokens` 默认为 **384,000 tokens**。Pi 会根据剩余上下文调低请求上限。若服务端支持的窗口或输出上限较小，请按实际限制设置 `contextWindow` 和 `maxTokens`。
 
 传入原生 Pi `provider` 时沿用所选模型声明的上下文窗口和输出上限，省略 `model` 时选用该 Provider 的首个模型。`compactionTokenLimit` 默认取窗口的 80%，最多 800000。`keepRecentTokens` 默认取压缩阈值的 16%，最多 128000。
 
