@@ -128,7 +128,7 @@ export function coordinationTools({ store, dispatch, list, history, profiles, wo
         return { thread_id: target.id };
       },
     ),
-    tool('list_worker_tools', 'List tools supplied to workers, subject to profile restrictions.', {}, [], () =>
+    tool('list_worker_tools', 'List available native and host tools for worker profiles.', {}, [], () =>
       workerTools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     ),
     tool(

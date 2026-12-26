@@ -15,15 +15,15 @@ import {
   entryInputIds,
   inputEnvelope,
   repairDangling,
+  toolResult,
   verifySession,
 } from './transcript.mjs';
 
 export async function openRun(spec, controller, emit) {
-  const { root, modelRuntime, model, inputs, thread } = spec;
+  const { root, cwd, modelRuntime, model, inputs, thread } = spec;
   const dir = join(root, 'sessions', thread.id);
-  const cwd = join(root, 'host-empty');
   const agentDir = join(root, 'host-config');
-  for (const p of [dir, cwd, agentDir]) await mkdir(p, { recursive: true });
+  for (const p of [dir, agentDir]) await mkdir(p, { recursive: true });
   const path = join(dir, 'session.jsonl');
   await verifySession(path, thread.checkpoint);
   const manager = SessionManager.open(path, dir, cwd);
@@ -205,23 +205,37 @@ export async function openRun(spec, controller, emit) {
     ],
   });
   await loader.reload();
-  const customTools = spec.tools.map(t => ({
-    name: t.name,
-    label: t.name,
-    description: t.description,
-    parameters: t.parameters,
-    executionMode: t.parallel ? 'parallel' : 'sequential',
-    async execute(callId, args, signal) {
-      await checkpoint();
-      signal?.throwIfAborted();
-      const result = await controller.execute(t, callId, args, signal);
+  async function executeTool(tool, callId, args, signal) {
+    await checkpoint();
+    signal?.throwIfAborted();
+    return toolResult(await controller.execute(tool, callId, args, signal));
+  }
+
+  const customTools = spec.tools.map(tool => {
+    if (!spec.nativeTools.includes(tool)) {
       return {
-        content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }],
-        details: result,
-        isError: Boolean(result?.error),
+        name: tool.name,
+        label: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+        executionMode: tool.parallel ? 'parallel' : 'sequential',
+        execute: (callId, args, signal) => executeTool(tool, callId, args, signal),
       };
-    },
-  }));
+    }
+    return {
+      ...tool,
+      execute(callId, args, signal, onUpdate, ctx) {
+        const action = {
+          name: tool.name,
+          execute: async () => ({
+            type: 'q3:pi-result',
+            value: await tool.execute(callId, args, signal, onUpdate, ctx),
+          }),
+        };
+        return executeTool(action, callId, args, signal);
+      },
+    };
+  });
   const catalog = discovery(spec.tools, manager, () => session, metrics);
   if (catalog) customTools.push(catalog.tool);
   customTools.push(compaction.tool);

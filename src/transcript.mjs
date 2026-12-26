@@ -111,6 +111,15 @@ export function danglingCalls(manager) {
   return [];
 }
 
+export function toolResult(result) {
+  if (result?.type === 'q3:pi-result') return result.value;
+  return {
+    content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }],
+    details: result,
+    isError: Boolean(result?.error),
+  };
+}
+
 export function repairDangling(manager, receipts) {
   for (const { call, runId: originalRun } of danglingCalls(manager)) {
     const receipt = receipts.find(r => r.run_id === originalRun && r.call_id === call.id);
@@ -123,12 +132,14 @@ export function repairDangling(manager, receipts) {
               ? 'Inspect the prior operation before continuing.'
               : 'No execution receipt exists for this call.',
           };
+    const { content, details, isError } = toolResult(result);
     manager.appendMessage({
       role: 'toolResult',
       toolCallId: call.id,
       toolName: call.name,
-      content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }],
-      isError: Boolean(result?.error) || !receipt || receipt.state !== 'committed',
+      content,
+      details,
+      isError: !!isError,
       timestamp: Date.now(),
     });
   }

@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { createCodingTools } from '@earendil-works/pi-coding-agent';
 import { createModels } from './models.mjs';
 import { openStore } from './store.mjs';
 import { createDispatch } from './dispatch.mjs';
@@ -14,7 +15,15 @@ import { createDream } from './dream.mjs';
 
 export async function openAgent(options) {
   const root = resolve(options.directory ?? '.q3-agent');
-  const { concurrency = 5, failureLimit = 3, mainTools = [], workerTools = [], onEvent } = options;
+  const { concurrency = 5, failureLimit = 3, onEvent } = options;
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const nativeTools = options.nativeTools === false ? [] : createCodingTools(cwd);
+  const withDefaults = (tools = []) => [
+    ...nativeTools.filter(native => !tools.some(tool => tool.name === native.name)),
+    ...tools,
+  ];
+  const mainTools = withDefaults(options.mainTools);
+  const workerTools = withDefaults(options.workerTools);
   const profiles = { general: {}, ...options.profiles };
   for (const value of [concurrency, failureLimit, options.maxConsecutiveLengthTruncations ?? 2]) {
     if (!Number.isInteger(value) || value < 1) throw new RangeError('Limits must be positive integers');
@@ -127,6 +136,8 @@ export async function openAgent(options) {
       const spec = {
         id,
         root,
+        cwd,
+        nativeTools,
         thread: target,
         brain: runBrain,
         inputs: run.inputs,

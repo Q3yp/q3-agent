@@ -2,7 +2,9 @@
 
 在 Node.js 应用里运行一个长期主会话和多个可复用的 worker。底层使用 [Pi](https://github.com/earendil-works/pi) 的原生执行循环和会话文件。调度器负责持久化收件箱、并发、任务依赖、结果回传和中断恢复。
 
-主会话可以从用户纠正和已完成任务中学习，定期复盘并修订长期记忆。业务工具由宿主显式注册。默认不提供通用文件读写、命令执行、联网搜索或消息渠道，也不加载本机 Pi 扩展、技能和项目指令。
+主会话和 worker 默认启用 Pi 原生的 `read`、`bash`、`edit`、`write`。业务工具由宿主注册。主会话可以从用户纠正和已完成任务中学习，定期复盘并修订长期记忆。
+
+**从 0.2.x 升级时请留意权限。** 原生工具使用宿主进程的本机权限，能读写文件、执行命令。工作目录不提供沙箱隔离。要保留原先只使用内置协作能力和宿主工具的行为，请给 `openAgent` 传入 `nativeTools: false`。
 
 ## 两分钟跑通
 
@@ -22,7 +24,7 @@ npm run demo
 ## 在应用里使用
 
 ```sh
-npm install github:Q3yp/q3-agent#v0.2.2
+npm install github:Q3yp/q3-agent#v0.3.0
 ```
 
 以下示例使用支持流式工具调用的 OpenAI Chat Completions 兼容服务。`baseUrl` 填服务根地址，通常以 `/v1` 结尾。模型请求按接入方的服务计费。
@@ -53,7 +55,9 @@ try {
 }
 ```
 
-也可传入 `provider` 使用原生 Pi Provider，省略 `model` 时选用该 Provider 的首个模型。`workerInstructions` 只发给 worker。兼容接口的默认 `contextWindow` 为 128000，`maxTokens` 为 8192，请按模型实际限制设置。`compactionTokenLimit` 默认取上下文窗口的 80%，最多 800000。`keepRecentTokens` 默认取压缩阈值的 16%，最多 128000。
+兼容接口默认按 **1,000,000 tokens** 的上下文窗口管理会话，约 800,000 tokens 时触发压缩，保留最近约 128,000 tokens。单次输出上限 `maxTokens` 默认为 8192。若服务端窗口较小，请将 `contextWindow` 设为模型实际支持的大小。
+
+传入原生 Pi `provider` 时沿用所选模型声明的上下文窗口和输出上限，省略 `model` 时选用该 Provider 的首个模型。`compactionTokenLimit` 默认取窗口的 80%，最多 800000。`keepRecentTokens` 默认取压缩阈值的 16%，最多 128000。
 
 ## 持续进化
 
@@ -63,7 +67,7 @@ try {
 
 主会话和 Dream 的系统提示词共用一份 [Master Constitution](constitution/CONSTITUTION.md)。它保留了 [Q3-harness 原版](https://github.com/Q3yp/Q3-harness/blob/99247045c5c64f39c6eb125b109272c2bc903ad4/packages/provider-core/src/server/forkRuntimeInstructions.ts#L109-L203) 的概览和七节正文，覆盖核心价值观、意图理解、价值权衡、协作边界、指令原则、更新判断和记忆分层。派工与记忆操作使用 q3-agent 的接口。[原版许可](constitution/LICENSE)
 
-首次启用持续进化时，q3-agent 在状态目录下创建 `constitution/CONSTITUTION.md`。你可以直接编辑这份文件，主会话和 Dream 在下次运行时重新读取。文件缺失或留空时使用随包模板。同一模板版本下重启会保留编辑，模板版本升级时会同步新版正文。worker 不会收到这份系统指令，学习、复盘和记忆回滚都不能修改它。
+首次启用持续进化时，q3-agent 在状态目录下创建 `constitution/CONSTITUTION.md`。你可以直接编辑这份文件，主会话和 Dream 在下次运行时重新读取。文件缺失或留空时使用随包模板。同一模板版本下重启会保留编辑，模板版本升级时会同步新版正文。worker 不会收到这份系统指令。记忆接口和 Dream 无法改写它，文件工具的访问权限由宿主环境决定。
 
 默认启用。主会话可以调用 `update_brain` 暂存修改，正常结束时才提交。失败、取消或输出截断会丢弃草稿。当前记忆作为可修订的参考资料随主会话请求发送，不写入系统提示词，也不自动发给 worker。宿主可以设置 `evolution: false` 关闭这套功能，此时 `agent.brain` 为 `null`，已有数据保留。
 
@@ -131,7 +135,9 @@ await agent.waitForIdle();
 
 ## 注册工具与角色
 
-`mainTools` 和 `workerTools` 分别配置主会话和 worker。工具默认串行执行。仅为可以安全并行的工具设置 `parallel: true`。设置 `deferred: true` 后，模型通过 `search_tools` 按名称、分类或中英文关键词发现并激活它。
+`cwd` 指定主会话和 worker 共用的工作目录，默认取调用 `openAgent` 时的 `process.cwd()`。`directory` 用于保存会话和调度状态。启用原生工具不会加载本机 Pi 扩展、技能或项目指令。Dream 只提供 `consolidate_brain`。
+
+`mainTools` 和 `workerTools` 分别为主会话和 worker 添加工具。宿主提供同名工具时，该角色使用宿主实现。宿主工具默认串行执行。仅为可以安全并行的工具设置 `parallel: true`。设置 `deferred: true` 后，模型通过 `search_tools` 按名称、分类或中英文关键词发现并激活它。
 
 ```js
 const workerTools = [{
@@ -159,7 +165,7 @@ const profiles = {
 
 将 `workerTools` 和 `profiles` 传入 `openAgent`。示例中的 `records` 由应用提供。工具返回字符串或可序列化的 JSON，抛出异常或返回带 `error` 的对象表示失败。请将 `signal` 传给可取消的操作。
 
-主会话可以用 `define_agent` 和 `delete_agent` 管理自定义角色，用 `configure_worker` 调整单个会话的指令。宿主定义的角色只读。创建会话时复制角色配置，可选 `model` 指定同一 Provider 的另一模型。省略 `tools` 表示允许全部已注册的 worker 工具，空数组表示只保留运行时能力。角色用于分工，宿主负责每次调用的鉴权和外部操作的幂等性。
+主会话可以用 `define_agent` 和 `delete_agent` 管理自定义角色，用 `configure_worker` 调整单个会话的指令。`workerInstructions` 只发给 worker。宿主定义的角色只读。创建会话时复制角色配置，可选 `model` 指定同一 Provider 的另一模型。省略 `tools` 表示允许全部已注册的 worker 工具。指定列表时，原生工具和宿主工具都受列表限制，空数组只保留汇报和压缩能力。角色用于分工，宿主负责每次调用的鉴权和外部操作的幂等性。
 
 ## 会话与恢复
 

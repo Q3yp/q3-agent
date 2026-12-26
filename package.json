@@ -1,6 +1,6 @@
 {
   "name": "q3-agent",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Persistent Pi sessions and a dependency-aware multi-agent scheduler for Node.js",
   "type": "module",
   "exports": "./src/index.mjs",
